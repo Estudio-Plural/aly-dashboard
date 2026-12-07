@@ -8,6 +8,25 @@
 	auto_https disable_redirects
 }
 
+# Cabeceras de seguridad (revisión de TLS del 2026-12-07; son las mismas del
+# borde de plural-ia, `portal/edge/Caddyfile`).
+# - HSTS sin includeSubDomains: estudio-plural.co es el sitio de Wix y no se
+#   controla desde acá. Además suple el 80: quien ya abrió el panel una vez no
+#   vuelve a caer en el 404 de Traefik aunque escriba http://.
+# - SAMEORIGIN y no DENY: el login de Streamlit carga un componente en un
+#   iframe del mismo dominio; con DENY el login se rompe.
+(cabeceras) {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Content-Security-Policy "frame-ancestors 'self'"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Robots-Tag "noindex, nofollow"
+		-Server
+	}
+}
+
 aly-panel.estudio-plural.co {
 	tls {
 		issuer acme {
@@ -15,6 +34,7 @@ aly-panel.estudio-plural.co {
 		}
 	}
 
+	import cabeceras
 	encode gzip
 
 	# Piezas de la marca Aly (assets/brand/, montado de solo lectura): los
