@@ -475,6 +475,33 @@ def get_pseudonymous_export_data(date_from=None, date_to=None, bot_id=None) -> d
     return {"messages": messages, "conversations": conversations, "registrations": registrations}
 
 
+def get_chats_export_data(date_from=None, date_to=None, bot_id=None) -> pd.DataFrame:
+    """Mensajes del período, de la persona y de Aly, para el Excel de conversaciones.
+
+    TODAVÍA trae número, ``conversation_id`` y el texto tal cual: el seudónimo y
+    el tachado de números los pone ``export.build_chats_excel``, que es lo único
+    que debe llamar esta función. Sin cuentas de prueba (``_date_filter``).
+
+    Ordenado para leer cada chat de corrido: primero la conversación que empezó
+    antes y, dentro de cada una, por ``timestamp`` (el bot le suma 1 ms a la
+    respuesta de Aly para que quede después de la pregunta), como el detalle de
+    una persona en esta misma página.
+    """
+    where, params = _date_filter("created_at", date_from, date_to, bot_id=bot_id)
+    return fetch_df(f"""
+        WITH m AS (
+            SELECT client_number, conversation_id, role, message, timestamp, created_at,
+                   MIN(timestamp) OVER (PARTITION BY client_number, conversation_id) AS conv_start
+            FROM public.users_interactions
+            {where}
+        )
+        SELECT client_number, conversation_id, role, message,
+               (created_at AT TIME ZONE '{TZ}') AS local_ts
+        FROM m
+        ORDER BY conv_start, client_number, conversation_id, timestamp, created_at
+    """, params)
+
+
 def get_interactions_export(date_from=None, date_to=None, bot_id=None) -> pd.DataFrame:
     where, params = _date_filter("created_at", date_from, date_to, bot_id=bot_id)
     query = f"""
