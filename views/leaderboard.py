@@ -1,6 +1,7 @@
 """Página Conversaciones (antes Leaderboard): las personas del período y, al
 elegir una, sus resúmenes, transcripciones y palabras clave."""
 
+import datetime
 import io
 import json
 import re
@@ -11,6 +12,8 @@ import streamlit as st
 
 from utils.i18n import t
 from utils import db
+from utils import export as deid_export, pseudonym
+from utils.bots import bot_label
 from utils.flags import alert_levels
 from utils.styles import COLORS, page_header, card, note
 from components.filters import get_filters
@@ -132,6 +135,57 @@ with card("personas", t("lb_engagement"), subtitle=t("lb_click_hint"),
         column_config=col_config,
         key="conv_table",
     )
+
+
+# ── Excel con los chats del período, sin identificar ─────────────────────────
+# Pedido de Mel (2026-12-18). Va en dos pasos («Preparar» y después «Descargar»)
+# para no sumarle la consulta y el armado del Excel a cada carga de la página.
+# Un download_button con una función en ``data`` lo haría en un clic, pero
+# Streamlit 1.50 (el de local, ver CLAUDE.md) no lo acepta.
+@st.cache_data(ttl=600, show_spinner=False)
+def _chats_excel(bot_id, date_from, date_to, lang):
+    raw = db.get_chats_export_data(date_from, date_to, bot_id=bot_id)
+    return deid_export.build_chats_excel(
+        raw, pseudonym.get_key(),
+        bot_id=bot_id, program=bot_label(bot_id),
+        date_from=date_from,
+        date_to_incl=str(datetime.date.fromisoformat(date_to) - datetime.timedelta(days=1)),
+        lang=lang,
+    )
+
+
+_date_to_incl = str(datetime.date.fromisoformat(date_to) - datetime.timedelta(days=1))
+_chats_params = (bot_id, date_from, date_to, lang)
+
+st.markdown("<div style='margin:0.9rem 0 0'></div>", unsafe_allow_html=True)
+with card("chats_export", t("chats_export_title"), subtitle=t("chats_export_sub"),
+          icon_svg=KPI_ICONS["message"]):
+    if pseudonym.get_key() is None:
+        note(t("deid_export_missing_key") if is_admin else t("deid_export_unavailable"))
+    else:
+        if st.session_state.get("chats_xlsx_for") != _chats_params:
+            # Callback y no «if st.button»: así la corrida siguiente ya no dibuja
+            # «Preparar» y no quedan los dos botones a la vez.
+            st.button(t("chats_export_prepare"), icon=":material/table_view:",
+                      on_click=st.session_state.__setitem__,
+                      args=("chats_xlsx_for", _chats_params))
+        else:
+            try:
+                with st.spinner(t("chats_export_building")):
+                    _xlsx = _chats_excel(*_chats_params)
+            except Exception as e:
+                st.session_state.pop("chats_xlsx_for", None)
+                st.error(t("deid_export_error").format(e=e))
+            else:
+                st.download_button(
+                    label=t("chats_export_button"),
+                    data=_xlsx,
+                    file_name=deid_export.chats_file_name(bot_id, date_from, _date_to_incl, lang),
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    on_click="ignore",
+                    icon=":material/download:",
+                )
+        note(t("chats_export_note"))
 
 
 # ── User detail panel ─────────────────────────────────────────────────────────

@@ -30,7 +30,7 @@ El dashboard **detecta automáticamente** los `bot_id` disponibles en la DB (`ut
 ---
 
 ## Autenticación y roles
-Login usuario/contraseña con **`streamlit-authenticator` (0.4.x)**. La puerta vive en `utils/auth.py:require_login()`, llamada en `app.py` **antes** de la nav y las páginas: si no hay sesión válida renderiza la pantalla de login (logo Aly + form) y hace `st.stop()`. La sesión persiste vía cookie firmada (no re-login en cada rerun).
+Login usuario/contraseña con **`streamlit-authenticator` (0.4.x)**. La puerta vive en `utils/auth.py:require_login()`, llamada en `app.py` **después de `st.navigation` y antes de `pg.run()`** (ver «Navegación»): si no hay sesión válida renderiza la pantalla de login (logo Aly + form) y hace `st.stop()`. La sesión persiste vía cookie firmada (no re-login en cada rerun).
 
 **Credenciales y roles viven en `st.secrets`** (`.streamlit/secrets.toml` en local — **gitignored**; en producción, `/opt/aly-dashboard/.streamlit/secrets.toml` en plural-aly). Plantilla commiteada: `.streamlit/secrets.toml.example`. Estructura: `[cookie]`, `[credentials.usernames.<user>]` (con `password` = **hash bcrypt**, `roles = ["..."]`) y `[roles]` que mapea rol → lista de `bot_id` permitidos (`"*"` = todos).
 
@@ -139,13 +139,13 @@ Aly_dashboard/
 │   ├── config.toml             # Tema Streamlit
 │   ├── secrets.toml            # Auth: credenciales + roles (GITIGNORED — no commitear)
 │   └── secrets.toml.example    # Plantilla commiteada del secrets.toml
-├── app.py                      # Entry point — auth gate (require_login), st.navigation (position="hidden"), CSS, render_sidebar(). `initial_sidebar_state="auto"` (cerrada en el celular)
+├── app.py                      # Entry point — st.navigation (position="hidden") ANTES del auth gate (require_login), CSS, render_sidebar(), pg.run(). `initial_sidebar_state="auto"` (cerrada en el celular)
 ├── views/
 │   ├── overview.py             # Inicio (desde 2026-11-12): H1 = programa (`bot_label`), franja de estado (alertas sin revisar + último mensaje recibido), 4 KPIs de seguimiento (personas activas con diferencia vs. período anterior, volvieron en 2+ semanas, % respondidas con el material, alertas sin revisar), actividad diaria en barras de un solo eje + «Volumen del período», usuarios activos por semana (eje por lunes, «Sem. 12 oct») + «Registro», y el horario de uso (heatmap) plegado en un expander. La gráfica diaria rellena días sin datos con 0, fija el eje X al rango y desactiva el zoom (ver Convenciones)
 │   ├── usuarios.py             # Demografía: 3 KPIs (personas activas, departamentos con usuarios «6 de 33» o regiones, nuevos registros). Las regiones se muestran sin el prefijo «Regional » (`display_region`) y agrupadas. Layout **según `bot_geo()`**: bots con mapa (apapachar) → 2:1 choropleth Colombia + ranking top 10; bots sin mapa (mexico, demo) → ranking top 15 a ancho completo. Al final, **Exportación sin identificar** (botón de Excel, ver sección propia)
 │   ├── conversaciones.py       # Keywords + resúmenes (no está en nav, en standby)
 │   ├── alertas.py              # Flags 🔴/🟠 (`flag_severity` HIGH/MEDIUM, vía utils/flags.py). KPIs = lo que falta (rojas/naranjas SIN REVISAR, revisadas). Cada alerta es un expander (fecha GMT-5, usuario enmascarado, estado) con «marcar revisado» persistido en Supabase (reviewed_at); sin tabla ni conversation_id en pantalla (empieza con el teléfono). En cero: «sin alertas entre X e Y» + la última alerta del programa (`get_last_flag`). Export Excel con transcripción y teléfono completo (a propósito)
-│   └── leaderboard.py          # «Conversaciones» en la nav (el archivo conserva el nombre por la URL /leaderboard). Tabla de las personas del período (hasta 200) + selector «Ver las conversaciones de…» (la casilla de la tabla también sirve); el detalle va en una tarjeta con tabs Resúmenes / Transcripciones / Nube (header con el teléfono enmascarado; completo solo para `admin`). Sin podio ni top 10 (desde 2026-11-12)
+│   └── leaderboard.py          # «Conversaciones» en la nav (el archivo conserva el nombre por la URL /leaderboard). Tabla de las personas del período (hasta 200) + selector «Ver las conversaciones de…» (la casilla de la tabla también sirve); el detalle va en una tarjeta con tabs Resúmenes / Transcripciones / Nube (header con el teléfono enmascarado; completo solo para `admin`). Sin podio ni top 10 (desde 2026-11-12). Debajo de la tabla, tarjeta «Descargar las conversaciones» (desde 2026-12-18, ver sección propia)
 ├── components/
 │   ├── filters.py              # render_sidebar() (logo Aly, nav custom Material icons, bot selector role-aware, date pickers + presets 7d/30d/90d con on_click callbacks, "conectado como" + idioma ES/EN + logout). get_filters() lee session_state. Sin export — descarga vive en Alertas
 │   ├── kpi_row.py              # KPI cards HTML custom: accent bar + icon + caption + diferencia vs. período anterior (en absoluto) + sparkline opcional. Misma altura vía st.container(key="kpis"). ICONS dict reutilizable
@@ -157,7 +157,7 @@ Aly_dashboard/
 │   ├── branding.py             # logo_data_uri(): los logos de assets/logos embebidos como data URI
 │   ├── bots.py                 # Registro bot_id → {label, geo, weekly_deidentified, logo}: nombre legible, qué mapa aplica, si su Excel de los lunes va sin identificar y qué logo de programa va en la barra lateral
 │   ├── flags.py                # alert_level / alert_levels: rojo (HIGH) / naranja (MEDIUM) desde flag_severity, una sola regla para Alertas, Inicio y Conversaciones
-│   ├── export.py               # Excel de la exportación sin identificar (hojas Cómo leer / Mensajes / Conversaciones / Registros) + chequeo de que no quede ningún identificador crudo
+│   ├── export.py               # Excel de la exportación sin identificar (hojas Cómo leer / Mensajes / Conversaciones / Registros) y Excel de conversaciones (`build_chats_excel`: Cómo leer / Mensajes, con el texto) + chequeo de que no quede ningún identificador crudo
 │   ├── pseudonym.py            # IDs seudónimos D-…/C-… con HMAC y PSEUDONYM_KEY — mismo algoritmo que aly-weekly-report
 │   ├── db.py                   # Todas las queries SQL
 │   ├── i18n.py                 # Traducciones ES/EN via t("key")
@@ -171,6 +171,8 @@ Aly_dashboard/
 ## Navegación
 
 > ⚠️ **Las páginas viven en `views/`, NUNCA en `pages/`** (desde 2026-11-12). Con una carpeta `pages/`, Streamlit la toma como multipágina clásica: mientras la sesión no llega a `st.navigation` (y sin login no llega, porque `require_login()` hace `st.stop()` antes), abrir `/alertas` o `/leaderboard` directamente **corre esa página sin pasar por `app.py` ni por el login**. Pasó en producción (y en Streamlit Cloud) hasta el 2026-11-12: cualquiera con el link veía alertas, transcripciones y teléfonos. Para comprobarlo: servidor recién arrancado, ventana privada, abrir `/<página>` y verificar que pide login.
+
+> **`st.navigation` va ANTES de `require_login()`** (desde 2026-12-18). Si iba después, la primera corrida de una sesión nueva (recargar, abrir un enlace o reconectarse tras un corte de red) se detenía en el login sin resolver la página de la URL, mientras el componente de la cookie respondía, y la corrida siguiente caía en Inicio. Mel lo reportó como «el botón de Conversaciones se queda en el resumen general». Llamarla antes no ejecuta ninguna página ni dibuja nada (`position="hidden"`): las páginas solo corren en `pg.run()`, después del login. Comprobado: sin sesión, `/leaderboard` muestra solo el login; con sesión, recargar en Conversaciones, Usuarios o Alertas se queda en esa página.
 `st.navigation(pages, position="hidden")` oculta la nav nativa; la real se renderiza en `_render_nav()` (components/filters.py) con `st.page_link` + Material Symbols (`:material/dashboard:`, `:material/group:`, `:material/forum:`, `:material/warning:`) agrupados en secciones **ANÁLISIS** (Inicio, Usuarios, Conversaciones) y **OPERACIÓN** (Alertas). La página `conversaciones.py` existe pero no está en `NAV_ITEMS` ni en `app.py:pages`.
 
 **Selector de idioma**: en el sidebar, bajo «Conectado como» (`_render_language()` en filters.py; desde 2026-11-12, antes ocupaba una franja arriba de cada página). `st.segmented_control(["ES","EN"], key="lang_seg")`; su `on_change` escribe `st.session_state.lang` y repone la opción si se vuelve a tocar la elegida (el control deja `None`).
@@ -222,6 +224,7 @@ Todas las queries de tiempo convierten a **GMT-5 (`America/Bogota`)** vía `AT T
 - `get_kpi_deltas` también devuelve `users_prev` / `sessions_prev` / `messages_prev`
 - `get_leaderboard(from, to, limit)` → df top usuarios (last_seen / days_active en GMT-5)
 - `get_pseudonymous_export_data(from, to)` → dict de 3 df **con número y conversation_id crudos** (messages / conversations / registrations) para `utils/export.py`, que es lo único que debe llamarla. `messages` reusa `_MSGS_WITH_REPLY_CTE` (la misma CTE de `get_answer_coverage`, así que el % sale igual); `conversations` lee `flag_severity` y ancla `conversation_date` a UTC antes de pasarla a GMT-5
+- `get_chats_export_data(from, to)` → df **con número, conversation_id y texto crudos** (mensajes de la persona y de Aly, ordenados por conversación y `timestamp`) para `export.build_chats_excel`, que es lo único que debe llamarla
 - `get_interactions_export(from, to)` → df para Excel export de interacciones (queda disponible aunque ya no se exponga en sidebar)
 - `get_messages_by_conversation_ids(conv_ids)` → df mensajes para lista de conversation_ids
 - `get_user_conversations(user_number, from, to, lang="es")` → df conversaciones de un usuario (drill-down)
@@ -306,6 +309,16 @@ Pedido de Rachel para el M&E de Semillas: ID seudónimo, fecha/hora y alerta de 
 - **IDs**: `D-` + 8 hex de HMAC-SHA256(`PSEUDONYM_KEY`, número). **Tiene que coincidir con `src/pseudonym.py` de aly-weekly-report**, que pone el mismo ID en el Excel de los lunes de México. Las conversaciones llevan `C-` + HMAC de `conv:<número>:<conversation_id>`, porque el `conversation_id` empieza con el teléfono.
 - **Llave**: `PSEUDONYM_KEY` en el `.env` (en producción, `/opt/aly-dashboard/.env` en plural-aly; en local, el `.env` del repo). `get_key()` también la busca como clave de primer nivel de `st.secrets`, arriba de `[cookie]`. Es la misma del secret del reporte semanal; copia en `~/Dev/_backups_aly/aly-weekly-report.env`. Si se pierde, los IDs cambian. Sin llave la sección no ofrece el botón (al admin le dice qué falta).
 - **Verificado el 2026-11-11** contra las queries del dashboard en los tres bots: activos, los que vuelven, activos por semana, preguntas, «sin información», registrados y alertas Alta/Media recalculados desde el Excel coinciden; los IDs coinciden con los del reporte semanal; cero celdas con teléfono, nombre o `conversation_id`.
+
+---
+
+## Exportación de conversaciones (desde 2026-12-18)
+Pedido de Mel (Equimundo, 2026-12-18): ver el contenido de los chats. Tarjeta «Descargar las conversaciones» en **Conversaciones**, para todas las cuentas (decisión de Daniel), con el programa y el período del filtro. Va en dos pasos («Preparar el Excel» → «Descargar Excel», con callback para que no queden los dos botones) para no sumarle la consulta a cada carga de la página; un `download_button` con una función en `data` lo haría en un clic, pero Streamlit 1.50 (local) no lo acepta. Cacheado 10 min por bot + rango + idioma.
+
+- **Hojas**: «Cómo leer» y «Mensajes»: un mensaje por fila, de la persona y de Aly (ID, ID conversación, fecha y hora, Quién, Mensaje), cada conversación seguida y en orden. Los IDs (`D-`, `C-`) son los mismos de la exportación sin identificar y, en México, del Excel de los lunes.
+- **Lleva el texto** (a diferencia de la otra exportación). Por eso: en los mensajes de la persona, cualquier número de 7 dígitos o más (con espacios, puntos o guiones entre medio) sale como `[número]`; en todos los mensajes se tacha el teléfono y el `conversation_id` de cualquier persona del archivo; y `_assert_deidentified` revisa todo antes de entregar. Las líneas de ayuda que da Aly (141, 155, 911, 800 911 2000) quedan. Un mensaje que empieza con `=` se guarda como texto, no como fórmula, y los caracteres de control se quitan.
+- **Lo que no se limpia**: un nombre, un lugar o una situación escrita en el mensaje. La hoja «Cómo leer» y la nota de la tarjeta lo dicen. El usuario y la contraseña de cada programa van en el pulso de los lunes, así que quien tenga ese correo puede bajar los chats.
+- **Medido el 2026-12-18** contra producción: 6 a 1.300 filas según bot y período (México, todo el año: 1.300 mensajes, 152 KB), consulta ~2 s y Excel <1 s; 0 mensajes de personas con 7+ dígitos seguidos.
 
 ---
 

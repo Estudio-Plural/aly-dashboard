@@ -10,6 +10,10 @@ teléfono, nombre, texto de mensajes, resúmenes ni ``flag_reasoning`` (texto
 libre). Los datos crudos salen de ``db.get_pseudonymous_export_data``; acá se
 reemplazan los identificadores y, antes de devolver el archivo, se revisa que
 ningún número ni ``conversation_id`` crudo haya quedado en una celda.
+
+Al final del archivo está la otra exportación, la de conversaciones
+(``build_chats_excel``, desde 2026-12-18): esa SÍ lleva el texto de los
+mensajes, con los mismos IDs seudónimos y los números tachados.
 """
 
 from __future__ import annotations
@@ -304,4 +308,191 @@ def build_excel(
         _style(writer.sheets[lx["sheet_msgs"]], [13, 17, 18, 15, 18, 28], date_cols=(4,), datetime_cols=(3,))
         _style(writer.sheets[lx["sheet_convs"]], [13, 17, 18, 11, 16, 40], datetime_cols=(3,))
         _style(writer.sheets[lx["sheet_regs"]], [13, 20], datetime_cols=(2,))
+    return buf.getvalue()
+
+
+# ── Excel de conversaciones (desde 2026-12-18) ───────────────────────────────
+# Pedido de Mel (Equimundo, 2026-12-18): ver el contenido de los chats. Un
+# mensaje por fila, de la persona y de Aly, con el mismo ID seudónimo (D-…) y el
+# mismo ID de conversación (C-…) que la exportación de arriba. A diferencia de
+# esa, SÍ lleva el texto: por eso cualquier número largo que escriba la persona
+# sale tachado, y el teléfono de cualquier persona del archivo se tacha también
+# en las respuestas de Aly. Lo que no se puede limpiar (un nombre o una
+# situación escrita en el mensaje) va tal cual, y la hoja «Cómo leer» lo dice.
+
+# 7 dígitos o más, con a lo sumo un espacio, punto o guion entre dígitos:
+# 3159049373, 315 904 9373, +52 55 1234 5678, 315-904-9373.
+_DIGIT_RUN_RE = re.compile(r"\+?\d(?:[ .\-]?\d){6,}")
+
+LC = {
+    "es": {
+        "sheet_readme": "Cómo leer", "sheet_msgs": "Mensajes",
+        "id": "ID", "conv": "ID conversación", "ts": "Fecha y hora",
+        "who": "Quién", "text": "Mensaje",
+        "person": "Persona", "aly": "Aly", "masked": "[número]",
+        "title": "Aly · {program} — conversaciones sin identificar",
+        "period": "Período", "period_val": "{a} a {b}",
+        "generated": "Generado", "rows": "Filas",
+        "rows_val": "{m} mensajes · {c} conversaciones · {p} personas",
+        "readme": [
+            ("Hora", "Todas las fechas y horas están en hora de Colombia (GMT-5), la misma que usan el "
+                     "dashboard y el reporte de los lunes.{mx_time}"),
+            ("ID", "Seudónimo de cada persona (D-…). No es el teléfono y no se puede convertir en él. "
+                   "Es el mismo {same_in}."),
+            ("ID conversación", "Seudónimo de cada conversación (C-…), el mismo de la exportación sin "
+                                "identificar. Los mensajes de una conversación van seguidos y en orden."),
+            ("Quién", "«Persona» si lo escribió quien usa Aly; «Aly» si es la respuesta de Aly."),
+            ("Mensaje", "El texto tal cual, salvo los números: cualquier número de 7 dígitos o más que haya "
+                        "escrito la persona sale como [número], y su teléfono no aparece en ninguna parte. "
+                        "Las notas de voz aparecen como el texto transcrito."),
+            ("Período", "Los mensajes enviados entre esas fechas. Una conversación que empezó antes o siguió "
+                        "después aparece solo con los mensajes de dentro del período."),
+            ("Ojo", "Lo que la persona escribió de sí misma o de otras personas (un nombre, un lugar, una "
+                    "situación delicada) aparece tal cual. Este archivo tiene datos personales: compártelo "
+                    "solo con quien lo necesite."),
+            ("No incluye", "Teléfono, nombre de perfil de WhatsApp ni cuentas de prueba."),
+        ],
+        "mx_time": " La hora del centro de México es una hora menos.",
+        "same_in": ("de la exportación sin identificar del dashboard",
+                    "de la exportación sin identificar del dashboard y del Excel de los lunes"),
+        "file": "aly_{bot}_conversaciones_{a}_{b}.xlsx",
+    },
+    "en": {
+        "sheet_readme": "How to read", "sheet_msgs": "Messages",
+        "id": "ID", "conv": "Conversation ID", "ts": "Date and time",
+        "who": "Who", "text": "Message",
+        "person": "Person", "aly": "Aly", "masked": "[number]",
+        "title": "Aly · {program} — de-identified conversations",
+        "period": "Period", "period_val": "{a} to {b}",
+        "generated": "Generated", "rows": "Rows",
+        "rows_val": "{m} messages · {c} conversations · {p} people",
+        "readme": [
+            ("Time", "All dates and times are in Colombia time (GMT-5), the same the dashboard and the Monday "
+                     "report use.{mx_time}"),
+            ("ID", "Pseudonym for each person (D-…). It is not the phone number and cannot be turned back into "
+                   "it. It is the same as {same_in}."),
+            ("Conversation ID", "Pseudonym for each conversation (C-…), the same as in the de-identified export. "
+                                "The messages of a conversation come together and in order."),
+            ("Who", "«Person» if written by the person using Aly; «Aly» if it is Aly's reply."),
+            ("Message", "The text as written, except numbers: any number of 7 or more digits written by the "
+                        "person shows as [number], and their phone number appears nowhere. Voice notes show "
+                        "as their transcribed text."),
+            ("Period", "Messages sent between those dates. A conversation that started earlier or went on "
+                       "later shows only its messages inside the period."),
+            ("Note", "Whatever the person wrote about themselves or others (a name, a place, a sensitive "
+                     "situation) appears as written. This file holds personal data: share it only with whoever "
+                     "needs it."),
+            ("Not included", "Phone number, WhatsApp profile name or test accounts."),
+        ],
+        "mx_time": " Central Mexico time is one hour earlier.",
+        "same_in": ("in the dashboard's de-identified export",
+                    "in the dashboard's de-identified export and in the Monday Excel"),
+        "file": "aly_{bot}_conversations_{a}_{b}.xlsx",
+    },
+}
+
+
+def chats_file_name(bot_id: str, date_from: str, date_to_incl: str, lang: str) -> str:
+    return LC[_lang(lang)]["file"].format(bot=bot_id, a=date_from, b=date_to_incl)
+
+
+def _identifier_re(raw: pd.DataFrame) -> Optional["re.Pattern"]:
+    """Regex con el número de cada persona del archivo (tal cual, solo dígitos y
+    sin el indicativo) y cada ``conversation_id``, para tacharlos de cualquier texto."""
+    variants = set()
+    for col in ("client_number", "conversation_id"):
+        if col not in raw.columns:
+            continue
+        for v in raw[col].dropna().astype(str):
+            s = v.strip()
+            digits = re.sub(r"\D", "", s)
+            for x in (s, digits, digits[-10:]):
+                if len(x) >= 8:
+                    variants.add(x)
+    if not variants:
+        return None
+    return re.compile("|".join(re.escape(v) for v in sorted(variants, key=len, reverse=True)))
+
+
+def build_chats_excel(
+    raw: pd.DataFrame,
+    key: bytes,
+    *,
+    bot_id: str,
+    program: str,
+    date_from: str,
+    date_to_incl: str,
+    lang: str = "es",
+    generated_at: Optional[datetime.datetime] = None,
+) -> bytes:
+    """Arma el .xlsx de conversaciones a partir de ``db.get_chats_export_data``."""
+    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+
+    lx = LC[_lang(lang)]
+    cols = [lx["id"], lx["conv"], lx["ts"], lx["who"], lx["text"]]
+    ids_re = _identifier_re(raw)
+
+    def _clean(text, is_person: bool) -> str:
+        s = ILLEGAL_CHARACTERS_RE.sub("", str(text or ""))
+        if ids_re is not None:
+            s = ids_re.sub(lx["masked"], s)
+        if is_person:
+            s = _DIGIT_RUN_RE.sub(lx["masked"], s)
+        return s
+
+    if raw.empty:
+        msgs = pd.DataFrame(columns=cols)
+        n_convs = n_people = 0
+    else:
+        is_person = [str(r).strip().lower() == "user" for r in raw["role"]]
+        msgs = pd.DataFrame({
+            lx["id"]: [pseudonym.user_id(key, n) for n in raw["client_number"]],
+            lx["conv"]: [pseudonym.conversation_id(key, n, c)
+                         for n, c in zip(raw["client_number"], raw["conversation_id"])],
+            lx["ts"]: pd.to_datetime(raw["local_ts"]),
+            lx["who"]: [lx["person"] if p else lx["aly"] for p in is_person],
+            lx["text"]: [_clean(m, p) for m, p in zip(raw["message"], is_person)],
+        })
+        n_convs = msgs[lx["conv"]].nunique()
+        n_people = msgs[lx["id"]].nunique()
+
+    generated_at = generated_at or datetime.datetime.now(_LOCAL_TZ)
+    fill = {
+        "mx_time": lx["mx_time"] if bot_id == "mexico" else "",
+        "same_in": lx["same_in"][1 if bot_weekly_deidentified(bot_id) else 0],
+    }
+    readme_rows = [
+        (lx["period"], lx["period_val"].format(a=date_from, b=date_to_incl)),
+        (lx["generated"], generated_at.strftime("%Y-%m-%d %H:%M") + " (GMT-5)"),
+        (lx["rows"], lx["rows_val"].format(m=len(msgs), c=n_convs, p=n_people)),
+        ("", ""),
+    ] + [(k, v.format(**fill)) for k, v in lx["readme"]]
+    readme = pd.DataFrame(readme_rows, columns=[lx["title"].format(program=program), ""])
+
+    _assert_deidentified({lx["sheet_readme"]: readme, lx["sheet_msgs"]: msgs}, {"messages": raw})
+
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as writer:
+        readme.to_excel(writer, index=False, sheet_name=lx["sheet_readme"])
+        msgs.to_excel(writer, index=False, sheet_name=lx["sheet_msgs"])
+
+        from openpyxl.styles import Alignment, Font
+        ws = writer.sheets[lx["sheet_readme"]]
+        ws.column_dimensions["A"].width = 24
+        ws.column_dimensions["B"].width = 110
+        ws["A1"].font = Font(bold=True, size=13, color=COLORS["indigo"].lstrip("#"))
+        for row in ws.iter_rows(min_row=2):
+            row[0].font = Font(bold=True)
+            row[1].alignment = Alignment(wrap_text=True, vertical="top")
+            row[0].alignment = Alignment(vertical="top")
+
+        ws = writer.sheets[lx["sheet_msgs"]]
+        _style(ws, [13, 13, 18, 10, 100], datetime_cols=(3,))
+        for row in ws.iter_rows(min_row=2):
+            for cell in row:
+                cell.alignment = Alignment(vertical="top", wrap_text=cell.column == 5)
+            # Un mensaje que empieza con «=» no puede quedar como fórmula.
+            text = row[4]
+            if isinstance(text.value, str) and text.value.startswith("="):
+                text.data_type = "s"
     return buf.getvalue()
