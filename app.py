@@ -25,13 +25,6 @@ inject_styles()
 if "lang" not in st.session_state:
     st.session_state.lang = "es"
 
-# Auth gate — renders the login screen and st.stop()s if not authenticated.
-# Past this line the user is logged in; their role + allowed bots live in
-# st.session_state (auth_role / auth_allowed_bots), read by the bot selector.
-require_login()
-
-# Filter state is initialized in components/filters.py when the sidebar renders
-
 # Define pages
 pages = [
     st.Page("views/overview.py",        title="Inicio",          icon="📊"),
@@ -40,7 +33,21 @@ pages = [
     st.Page("views/leaderboard.py",      title="Conversaciones",  icon="💬"),
 ]
 
+# La navegación va ANTES del login para que cada corrida resuelva la página que
+# pide la URL. Si iba después, la primera corrida de una sesión nueva (recargar,
+# abrir un enlace o reconectarse tras un corte) se detenía en el login sin
+# resolverla, mientras el componente de la cookie respondía, y la segunda corrida
+# caía en Inicio: «Conversaciones se queda en el resumen general» (Mel,
+# 2026-12-18). Esto no ejecuta ninguna página ni dibuja nada (position="hidden"):
+# las páginas solo corren en pg.run(), después del login.
 pg = st.navigation(pages, position="hidden")
+
+# Auth gate — renders the login screen and st.stop()s if not authenticated.
+# Past this line the user is logged in; their role + allowed bots live in
+# st.session_state (auth_role / auth_allowed_bots), read by the bot selector.
+require_login()
+
+# Filter state is initialized in components/filters.py when the sidebar renders
 
 # Sidebar — logo + filters (rendered on every page)
 render_sidebar()
